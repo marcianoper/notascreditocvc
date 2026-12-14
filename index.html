@@ -650,12 +650,14 @@
 
   <script>
     // 🔥 IMPRESIÓN SILENCIOSA VDC
-const IMPRESION_SILENCIOSA_URL = "http://192.168.1.84:5050/imprimir";
+// 127.0.0.1 = "esta misma computadora". Funciona con CUALQUIER internet,
+// porque no depende de la IP que te dé el módem.
+const IMPRESION_SILENCIOSA_URL = "http://127.0.0.1:5050/imprimir";
 const USAR_IMPRESION_SILENCIOSA = true;
 
 // 📤 MENSAJERÍA DIRECTA VDC360 → OpenWA
 // Este servicio Python debe estar ejecutándose en la misma computadora.
-const MENSAJERIA_VDC_URL = "http://192.168.1.84:5001/enviar-mensaje";
+const MENSAJERIA_VDC_URL = "http://127.0.0.1:5001/enviar-mensaje";
 
 async function imprimirSilenciosoTexto(texto){
   try{
