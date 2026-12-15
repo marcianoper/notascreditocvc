@@ -650,14 +650,61 @@
 
   <script>
     // 🔥 IMPRESIÓN SILENCIOSA VDC
-// 127.0.0.1 = "esta misma computadora". Funciona con CUALQUIER internet,
-// porque no depende de la IP que te dé el módem.
-const IMPRESION_SILENCIOSA_URL = "http://127.0.0.1:5050/imprimir";
+// SERVIDOR DE IMPRESIÓN Y MENSAJES
+// Cada equipo guarda su propia dirección del servidor:
+//  - En la compu del servidor: 127.0.0.1 (es la default)
+//  - En los otros equipos: la IP de la compu del servidor (ej. 192.168.0.50)
+// Se cambia con el botón "⚙️ Servidor" (abajo a la izquierda)
+// o abriendo la página con ?servidor=192.168.0.50
+function leerServidorVDC(){
+  try{
+    const params = new URLSearchParams(location.search);
+    const desdeUrl = (params.get("servidor") || "").trim();
+    if(desdeUrl){ localStorage.setItem("vdcServidorHost", desdeUrl); return desdeUrl; }
+    return (localStorage.getItem("vdcServidorHost") || "").trim() || "127.0.0.1";
+  }catch(e){ return "127.0.0.1"; }
+}
+const SERVIDOR_VDC_HOST = leerServidorVDC();
+
+const IMPRESION_SILENCIOSA_URL = `http://${SERVIDOR_VDC_HOST}:5050/imprimir`;
 const USAR_IMPRESION_SILENCIOSA = true;
 
 // 📤 MENSAJERÍA DIRECTA VDC360 → OpenWA
-// Este servicio Python debe estar ejecutándose en la misma computadora.
-const MENSAJERIA_VDC_URL = "http://127.0.0.1:5001/enviar-mensaje";
+const MENSAJERIA_VDC_URL = `http://${SERVIDOR_VDC_HOST}:5001/enviar-mensaje`;
+
+function configurarServidorVDC(){
+  const actual = SERVIDOR_VDC_HOST;
+  const nuevo = prompt(
+    "IP de la computadora que tiene la impresora y WhatsApp.\n\n" +
+    "• Si ESTA es esa computadora, escribe: 127.0.0.1\n" +
+    "• Si es otro equipo, escribe la IP del servidor (ej. 192.168.0.50)",
+    actual
+  );
+  if(nuevo === null) return;
+  const limpio = nuevo.trim().replace(/^https?:\/\//, "").replace(/[:/].*$/, "");
+  if(!limpio) return;
+  try{ localStorage.setItem("vdcServidorHost", limpio); }catch(e){}
+  location.reload();
+}
+
+async function probarServidorVDC(){
+  try{
+    const r = await fetch(`http://${SERVIDOR_VDC_HOST}:5001/estado`, { cache: "no-store" });
+    return r.ok;
+  }catch(e){ return false; }
+}
+
+document.addEventListener("DOMContentLoaded", async () => {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = "⚙️ Servidor: " + SERVIDOR_VDC_HOST;
+  b.title = "Cambiar la IP del equipo que imprime y manda WhatsApp";
+  b.style.cssText = "position:fixed;left:10px;bottom:10px;z-index:99999;padding:6px 10px;border-radius:10px;border:1px solid #ccc;background:#fff;color:#111;font:600 12px system-ui,sans-serif;cursor:pointer;opacity:.85";
+  b.onclick = configurarServidorVDC;
+  document.body.appendChild(b);
+  const ok = await probarServidorVDC();
+  b.textContent = (ok ? "🟢 " : "🔴 ") + "Servidor: " + SERVIDOR_VDC_HOST;
+});
 
 async function imprimirSilenciosoTexto(texto){
   try{
