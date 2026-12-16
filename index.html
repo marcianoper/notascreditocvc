@@ -215,6 +215,13 @@
     .revItem.patron{ background:#fefce8; border-color:#fde047; color:#713f12; }
     .revBtns{ display:flex; gap:10px; margin-top:14px; flex-wrap:wrap; }
     .revBtns button{ flex:1; min-width:200px; padding:14px; font-size:16px; font-weight:900; border-radius:12px; cursor:pointer; margin:0; }
+    #revBox.bloqueo{ border:6px solid #b91c1c; }
+    #revBox.bloqueo #revTitulo{ color:#b91c1c; font-size:24px; }
+    #revBox.bloqueo #revImprimir{ display:none; }
+    .revBloq{ background:#fef2f2; border:2px solid #f87171; border-radius:12px; padding:14px; margin-bottom:10px; color:#7f1d1d; font-weight:700; font-size:16px; line-height:1.4; }
+    .revBloq .cap{ font-size:22px; font-weight:900; }
+    .revBloq .debe{ background:#fff; border-radius:10px; padding:10px; margin:10px 0; font-size:18px; color:#111; }
+    .revBloq .debe b{ font-size:22px; }
     #revCorregir{ background:#0a7a3b; color:#fff; border:none; }
     #revImprimir{ background:#fff; color:#b91c1c; border:2px solid #fca5a5; }
   </style>
@@ -3064,6 +3071,9 @@ scanFolio?.addEventListener('keydown', (e)=>{
         .eq('id', nota_id)
         .single();
 
+      const bloqueos = nota ? await buscarBloqueos(nota_id) : [];
+      if(bloqueos.length){ await mostrarRevision(nota, [], bloqueos); return; }
+
       const { data: det } = await sb
         .from('notas_detalle')
         .select('*')
@@ -3127,7 +3137,20 @@ function escRev(s){
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
-function mostrarRevision(nota, alertas){
+// 🛑 Peso imposible para esas piezas: se explica y NO hay botón de imprimir
+function htmlBloqueo(b){
+  const n = v => Number(v).toLocaleString('es-MX', { maximumFractionDigits:2 });
+  const kg = Number(b.kg), sobra = kg > Number(b.kg_max);
+  const dif = sobra ? kg - Number(b.kg_max) : Number(b.kg_min) - kg;
+  return `<div class="revBloq">
+    <div class="cap">${escRev(productoBonito(b.producto))}: ${n(b.piezas)} pz con ${n(kg)} kg</div>
+    <div>Salen de ${n(b.kg_pieza)} kg cada una. Lo normal es de ${n(b.normal_min)} a ${n(b.normal_max)} kg.</div>
+    <div class="debe">Con ${n(b.piezas)} pz deberían ser<br><b>entre ${n(b.kg_min)} y ${n(b.kg_max)} kg</b></div>
+    <div>${sobra ? 'Sobran' : 'Faltan'} por lo menos ${n(dif)} kg. Vuelve a pesar o cuenta bien las piezas.</div>
+  </div>`;
+}
+
+function mostrarRevision(nota, alertas, bloqueos = []){
   return new Promise(resolve=>{
     const bg = document.getElementById('revBg');
     const btnC = document.getElementById('revCorregir');
@@ -3136,7 +3159,12 @@ function mostrarRevision(nota, alertas){
     document.getElementById('revSub').textContent =
       `${productoBonito(nota.clientes?.nombre || '')} · Folio ${nota.folio}`;
 
-    document.getElementById('revLista').innerHTML = alertas.map(a=>{
+    const bloqueado = bloqueos.length > 0;
+    document.getElementById('revBox').classList.toggle('bloqueo', bloqueado);
+    document.getElementById('revTitulo').textContent = bloqueado ? '🛑 NO SE PUEDE IMPRIMIR: el peso está mal' : '⚠️ Revisa antes de imprimir';
+    btnC.textContent = bloqueado ? '✏️ Corregir la nota' : '✏️ Corregir (no imprimir)';
+
+    document.getElementById('revLista').innerHTML = bloqueos.map(htmlBloqueo).join('') + alertas.map(a=>{
       const t = REV_TIPOS[a.tipo] || REV_TIPOS.patron;
       return `<div class="revItem ${escRev(a.tipo)}">
         <span class="ico">${t.ico}</span>
@@ -3156,12 +3184,19 @@ function mostrarRevision(nota, alertas){
     };
 
     btnC.onclick = ()=> cerrar(false);
-    btnI.onclick = ()=> cerrar(true);
+    btnI.onclick = bloqueado ? null : ()=> cerrar(true);
     document.addEventListener('keydown', onKey, true);
 
     bg.style.display = 'flex';
     setTimeout(()=> btnC.focus(), 0); // Enter por accidente = corregir, no imprimir
   });
+}
+
+async function buscarBloqueos(nota_id){
+  const { data, error } = await sb.rpc('pesos_imposibles_nota', { p_nota_id: nota_id });
+  if(error){ console.warn('No se pudo revisar el peso por pieza.', error); return []; }
+  // Panza en paquetes de 20 kg: se captura como piezas de 20.00 exactos, no es error
+  return (data || []).filter(b=> !(/^panza( de res)?$/.test(normalizeName(b.producto)) && Number(b.kg) === Number(b.piezas) * 20));
 }
 
 async function revisarAntesDeImprimir(nota){
@@ -3171,23 +3206,30 @@ async function revisarAntesDeImprimir(nota){
     if(error) throw error;
     alertas = data || [];
   }catch(err){
-    console.warn('No se pudo revisar la nota antes de imprimir; se imprime sin revisión.', err);
-    return true;
+    console.warn('No se pudieron revisar los avisos de la nota.', err);
   }
 
-  if(!alertas.length) return true;
+  const bloqueos = await buscarBloqueos(nota.id);
+  // El bloqueo ya explica lo de las piezas: no se repite el aviso del mismo producto
+  alertas = alertas.filter(a=> !(a.tipo === 'piezas' && bloqueos.some(b=> normalizeName(b.producto) === normalizeName(a.producto))));
 
-  const imprimir = await mostrarRevision(nota, alertas);
+  if(!alertas.length && !bloqueos.length) return true;
+
+  const imprimir = (await mostrarRevision(nota, alertas, bloqueos)) && !bloqueos.length;
 
   // Registro de qué se avisó y qué decidieron (no detiene nada si falla)
-  sb.from('alertas_ticket').insert(alertas.map(a=>({
+  const registro = bloqueos.map(b=>({
+    tipo:'bloqueo', producto:b.producto,
+    mensaje:`${b.producto}: ${b.piezas} pz con ${b.kg} kg = ${b.kg_pieza} kg por pieza. Deberían ser de ${b.kg_min} a ${b.kg_max} kg.`
+  })).concat(alertas);
+  sb.from('alertas_ticket').insert(registro.map(a=>({
     nota_id: nota.id,
     folio: nota.folio,
     cliente: nota.clientes?.nombre || null,
     tipo: a.tipo,
     producto: a.producto,
     mensaje: a.mensaje,
-    decision: imprimir ? 'imprimio' : 'corrigio'
+    decision: a.tipo === 'bloqueo' ? 'bloqueado' : (imprimir ? 'imprimio' : 'corrigio')
   }))).then(({ error })=>{ if(error) console.warn('No se guardó el registro de alertas:', error); });
 
   return imprimir;
