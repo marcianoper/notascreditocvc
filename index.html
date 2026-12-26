@@ -237,6 +237,7 @@
     .revItem .ico{ font-size:22px; line-height:1; }
     .revItem .tag{ display:block; font-size:11px; font-weight:900; letter-spacing:.4px; text-transform:uppercase; margin-bottom:3px; }
     .revItem.confusion{ background:#fef2f2; border-color:#fca5a5; color:#7f1d1d; }
+    .revItem.falta{ background:#fef2f2; border-color:#ef4444; color:#7f1d1d; }
     .revItem.piezas{ background:#fff7ed; border-color:#fdba74; color:#7c2d12; }
     .revItem.patron{ background:#fefce8; border-color:#fde047; color:#713f12; }
     .revBtns{ display:flex; gap:10px; margin-top:14px; flex-wrap:wrap; }
@@ -3276,9 +3277,11 @@ scanFolio?.addEventListener('keydown', (e)=>{
 // Pregunta a Supabase (función revisar_nota_impresion) si algo de la nota se ve raro:
 //  - kilos por pieza fuera de lo normal para el producto
 //  - producto que el cliente nunca lleva, sobre todo si casi siempre lleva uno parecido
+//  - producto que el cliente casi siempre lleva y NO viene en la nota
 // Si no hay nada raro, imprime directo. Si falla la consulta, NO bloquea la impresión.
 const REV_TIPOS = {
   confusion: { ico:'🔁', tag:'¿Producto equivocado?' },
+  falta:     { ico:'🔎', tag:'¿Falta un producto?' },
   piezas:    { ico:'⚖️', tag:'Piezas y kilos no cuadran' },
   patron:    { ico:'❓', tag:'Producto poco común para este cliente' },
   dia:       { ico:'📅', tag:'¿Cliente correcto?' },
