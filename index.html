@@ -208,7 +208,12 @@
     .cliOp:last-child{ border-bottom:none; }
     .cliOp.activa{ background:#eef7f0; box-shadow:inset 4px 0 0 #0a7a3b; }
     .cliOp mark{ background:#fde68a; color:inherit; border-radius:3px; }
-    .cliOp .ruta{ color:#6b7280; font-size:12px; white-space:nowrap; }
+    .cliOp{ scroll-margin-top:36px; }
+    .cliRuta{
+      position:sticky; top:0; z-index:1; padding:8px 12px;
+      background:#f3f4f6; color:#0a7a3b; font-size:13px; font-weight:900;
+      border-bottom:1px solid #e5e7eb;
+    }
     .cliVacio{ padding:12px; color:#6b7280; font-size:14px; }
 
     /* Revisión antes de imprimir */
@@ -1689,7 +1694,7 @@ scanFolio?.addEventListener('keydown', (e)=>{
       renderClientes();
     }
 
-    // 🚚 La ruta se muestra a la derecha de cada cliente en el buscador.
+    // 🚚 El buscador separa a los clientes por ruta (Ruta Irapuato, Ruta Morelia, ...).
     // Sale del nombre: "Juan - Irapuato" → Ruta Irapuato.
     // También reconoce nombres que terminan en "san felipe" sin guion.
     const RUTAS_NOMBRE_BONITO = {
@@ -1722,7 +1727,8 @@ scanFolio?.addEventListener('keydown', (e)=>{
     }
 
     // 🔎 BUSCADOR DE CLIENTES
-//  - Sin escribir nada: todos, en orden alfabético.
+//  - Siempre separados por ruta, en orden alfabético; "Sin ruta" va al final.
+//  - Sin escribir nada: todos.
 //  - Una letra ("e"): solo los que EMPIEZAN con esa letra.
 //  - Dos o más ("elis"): los que LLEVAN esas letras en cualquier parte del nombre;
 //    primero los que empiezan así. No importan acentos ni mayúsculas.
@@ -1760,6 +1766,18 @@ scanFolio?.addEventListener('keydown', (e)=>{
       return empiezan.concat(llevan);
     }
 
+    // Junta los clientes de cada ruta sin perder el orden que ya traen
+    function ordenarPorRuta(lista){
+      const grupos = {};
+      lista.forEach(c=>{
+        const ruta = rutaDeCliente(c.nombre);
+        (grupos[ruta] = grupos[ruta] || []).push(c);
+      });
+      return Object.keys(grupos)
+        .sort((a,b)=> (a === RUTA_SIN_RUTA) - (b === RUTA_SIN_RUTA) || a.localeCompare(b, 'es', { sensitivity:'base' }))
+        .flatMap(ruta => grupos[ruta]);
+    }
+
     function resaltarBusqueda(nombre, texto){
       const n = (nombre || '').trim();
       const q = claveBusca(texto).trim();
@@ -1769,16 +1787,20 @@ scanFolio?.addEventListener('keydown', (e)=>{
     }
 
     function pintarListaClientes(texto){
-      cliOpciones = filtrarClientes(texto);
+      const encontrados = filtrarClientes(texto);
+      cliOpciones = ordenarPorRuta(encontrados);
       const actual = cliOpciones.findIndex(c => String(c.id) === String(cliSelect.value));
-      cliActiva = !cliOpciones.length ? -1 : (texto.trim() ? 0 : Math.max(actual, 0));
+      cliActiva = !cliOpciones.length ? -1 : (texto.trim() ? cliOpciones.indexOf(encontrados[0]) : Math.max(actual, 0)); // al buscar, marca la mejor coincidencia
 
       cliLista.innerHTML = cliOpciones.length
         ? cliOpciones.map((c, i)=>{
             const ruta = rutaDeCliente(c.nombre);
-            return `<div class="cliOp" id="cliOp${i}" role="option" data-i="${i}">
+            const nueva = i === 0 || rutaDeCliente(cliOpciones[i-1].nombre) !== ruta;
+            const titulo = nueva
+              ? `<div class="cliRuta" role="presentation">🚚 ${ruta === RUTA_SIN_RUTA ? 'Sin ruta' : 'Ruta ' + escOpt(ruta)}</div>`
+              : '';
+            return `${titulo}<div class="cliOp" id="cliOp${i}" role="option" data-i="${i}">
               <span>${resaltarBusqueda(c.nombre, texto)}</span>
-              ${ruta === RUTA_SIN_RUTA ? '' : `<span class="ruta">🚚 ${escOpt(ruta)}</span>`}
             </div>`;
           }).join('')
         : `<div class="cliVacio">Ningún cliente con "${escOpt(texto.trim())}".</div>`;
