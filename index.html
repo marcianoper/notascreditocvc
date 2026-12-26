@@ -190,6 +190,27 @@
     .printStatus.done{ background:#eef7f0; color:#0a7a3b; border:1px solid #cde7d4; }
     .printStatus.unpaid{ background:#fef2f2; color:#b91c1c; border:1px solid #fca5a5; }
 
+    /* Buscador de clientes */
+    .cliBusca{ position:relative; width:100%; }
+    #cliBuscar{ font-size:16px; font-weight:700; }
+    #cliBuscar:focus{ outline:3px solid #0a7a3b; border-color:#0a7a3b; }
+    #cliLista{
+      display:none; position:absolute; left:0; right:0; top:100%; z-index:60;
+      margin-top:4px; max-height:320px; overflow:auto;
+      background:#fff; border:1px solid #d1d5db; border-radius:12px;
+      box-shadow:0 12px 28px rgba(0,0,0,.16);
+    }
+    #cliLista.abierta{ display:block; }
+    .cliOp{
+      display:flex; justify-content:space-between; align-items:center; gap:10px;
+      padding:11px 12px; font-size:15px; cursor:pointer; border-bottom:1px solid #eef0f2;
+    }
+    .cliOp:last-child{ border-bottom:none; }
+    .cliOp.activa{ background:#eef7f0; box-shadow:inset 4px 0 0 #0a7a3b; }
+    .cliOp mark{ background:#fde68a; color:inherit; border-radius:3px; }
+    .cliOp .ruta{ color:#6b7280; font-size:12px; white-space:nowrap; }
+    .cliVacio{ padding:12px; color:#6b7280; font-size:14px; }
+
     /* Revisión antes de imprimir */
     #revBg{
       position:fixed; inset:0; z-index:20000;
@@ -271,9 +292,16 @@
 
       <div class="row">
         <div>
-          <label>Cliente</label>
+          <label for="cliBuscar">Cliente</label>
           <div class="flex" style="gap:6px; align-items:stretch">
-            <select id="cliSelect"></select>
+            <div class="cliBusca">
+              <input id="cliBuscar" type="text" autocomplete="off" autocorrect="off" spellcheck="false"
+                     role="combobox" aria-expanded="false" aria-controls="cliLista" aria-autocomplete="list"
+                     placeholder="Escribe para buscar cliente…" />
+              <div id="cliLista" role="listbox"></div>
+              <!-- Guarda el cliente elegido; el resto del sistema lo sigue leyendo de aquí -->
+              <select id="cliSelect" style="display:none" tabindex="-1" aria-hidden="true"></select>
+            </div>
             <button class="btn btn-ghost" id="btnAbrirVentaBodega" type="button">Abrir Venta Bodega</button>
             <button class="btn btn-ghost" id="btnNuevoCliente" type="button">+ Cliente</button>
           </div>
@@ -1291,6 +1319,8 @@ async function imprimirSilenciosoTexto(texto){
     const slotALabel = $('#slotALabel'), slotBLabel = $('#slotBLabel');
 
     const cliSelect = $('#cliSelect');
+    const cliBuscar = $('#cliBuscar');
+    const cliLista = $('#cliLista');
     const cliTelefono = $('#cliTelefono');
 
     const notaFolio = $('#notaFolio');
@@ -1623,8 +1653,10 @@ scanFolio?.addEventListener('keydown', (e)=>{
       capVentaBodega.style.display = vb ? 'block' : 'none';
       capNormal.style.display = (!pg && !vb) ? 'block' : 'none';
 
-      // Si el cajero está escaneando cobros, no le robamos el cursor
-      if(document.activeElement === scanFolio) return;
+      mostrarClienteElegido();
+
+      // Si el cajero está escaneando cobros o buscando cliente, no le robamos el cursor
+      if(document.activeElement === scanFolio || document.activeElement === cliBuscar) return;
 
       if(pg){
         setTimeout(()=>{ seboKg?.focus(); seboKg?.select(); }, 0);
@@ -1654,11 +1686,11 @@ scanFolio?.addEventListener('keydown', (e)=>{
       }
 
       CLIENTES = data || [];
-      renderClientesPorRuta();
+      renderClientes();
     }
 
-    // 🚚 Lista de clientes agrupada por ruta (Ruta Irapuato, Ruta Morelia, ...).
-    // La ruta sale del nombre: "Juan - Irapuato" → Ruta Irapuato.
+    // 🚚 La ruta se muestra a la derecha de cada cliente en el buscador.
+    // Sale del nombre: "Juan - Irapuato" → Ruta Irapuato.
     // También reconoce nombres que terminan en "san felipe" sin guion.
     const RUTAS_NOMBRE_BONITO = {
       'irapuato':'Irapuato', 'morelia':'Morelia', 'san felipe':'San Felipe',
@@ -1689,32 +1721,131 @@ scanFolio?.addEventListener('keydown', (e)=>{
       return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
     }
 
-    function renderClientesPorRuta(){
-      const seleccionado = cliSelect.value;
-      const grupos = {};
-      (CLIENTES||[]).forEach(c=>{
-        const r = rutaDeCliente(c.nombre);
-        (grupos[r] = grupos[r] || []).push(c);
-      });
+    // 🔎 BUSCADOR DE CLIENTES
+//  - Sin escribir nada: todos, en orden alfabético.
+//  - Una letra ("e"): solo los que EMPIEZAN con esa letra.
+//  - Dos o más ("elis"): los que LLEVAN esas letras en cualquier parte del nombre;
+//    primero los que empiezan así. No importan acentos ni mayúsculas.
+    let cliOpciones = [];
+    let cliActiva = -1;
 
-      const comparar = (a,b)=> a.localeCompare(b, 'es', { sensitivity:'base' });
-      const rutas = Object.keys(grupos)
-        .filter(r => r !== RUTA_SIN_RUTA)
-        .sort(comparar);
-      if(grupos[RUTA_SIN_RUTA]) rutas.push(RUTA_SIN_RUTA);
-
-      cliSelect.innerHTML = rutas.map(r=>{
-        const label = r === RUTA_SIN_RUTA ? 'Sin ruta' : `Ruta ${r}`;
-        const opts = grupos[r]
-          .slice()
-          .sort((a,b)=> comparar(a.nombre||'', b.nombre||''))
-          .map(c=> `<option value="${c.id}">${escOpt(c.nombre)}</option>`)
-          .join('');
-        return `<optgroup label="${escOpt(label)}">${opts}</optgroup>`;
-      }).join('');
-
-      if(seleccionado) cliSelect.value = seleccionado;
+    // Quita acentos letra por letra, sin cambiar el largo (para poder resaltar lo buscado)
+    function claveBusca(s){
+      return Array.from(String(s || ''))
+        .map(ch => { const b = sinAcentos(ch).toLowerCase(); return b.length === ch.length ? b : ch; })
+        .join('');
     }
+
+    function renderClientes(){
+      const seleccionado = cliSelect.value;
+      CLIENTES.sort((a,b)=> (a.nombre||'').trim().localeCompare((b.nombre||'').trim(), 'es', { sensitivity:'base', numeric:true }));
+      cliSelect.innerHTML = CLIENTES
+        .map(c=> `<option value="${c.id}">${escOpt(c.nombre)}</option>`)
+        .join('');
+      if(seleccionado) cliSelect.value = seleccionado;
+      mostrarClienteElegido();
+    }
+
+    function filtrarClientes(texto){
+      const q = claveBusca(texto).trim().replace(/\s+/g, ' ');
+      if(!q) return CLIENTES.slice();
+      const clave = c => claveBusca((c.nombre || '').trim()).replace(/\s+/g, ' ');
+      const empiezan = CLIENTES.filter(c => clave(c).startsWith(q));
+      if(q.length === 1) return empiezan;
+      const palabras = q.split(' ');
+      const llevan = CLIENTES.filter(c=>{
+        const k = clave(c);
+        return !k.startsWith(q) && palabras.every(p => k.includes(p));
+      });
+      return empiezan.concat(llevan);
+    }
+
+    function resaltarBusqueda(nombre, texto){
+      const n = (nombre || '').trim();
+      const q = claveBusca(texto).trim();
+      const i = q ? claveBusca(n).indexOf(q) : -1;
+      if(i < 0) return escOpt(n);
+      return escOpt(n.slice(0, i)) + '<mark>' + escOpt(n.slice(i, i + q.length)) + '</mark>' + escOpt(n.slice(i + q.length));
+    }
+
+    function pintarListaClientes(texto){
+      cliOpciones = filtrarClientes(texto);
+      const actual = cliOpciones.findIndex(c => String(c.id) === String(cliSelect.value));
+      cliActiva = !cliOpciones.length ? -1 : (texto.trim() ? 0 : Math.max(actual, 0));
+
+      cliLista.innerHTML = cliOpciones.length
+        ? cliOpciones.map((c, i)=>{
+            const ruta = rutaDeCliente(c.nombre);
+            return `<div class="cliOp" id="cliOp${i}" role="option" data-i="${i}">
+              <span>${resaltarBusqueda(c.nombre, texto)}</span>
+              ${ruta === RUTA_SIN_RUTA ? '' : `<span class="ruta">🚚 ${escOpt(ruta)}</span>`}
+            </div>`;
+          }).join('')
+        : `<div class="cliVacio">Ningún cliente con "${escOpt(texto.trim())}".</div>`;
+
+      cliLista.classList.add('abierta');
+      cliBuscar.setAttribute('aria-expanded', 'true');
+      marcarOpcionCliente();
+    }
+
+    function marcarOpcionCliente(){
+      cliLista.querySelectorAll('.cliOp').forEach((el, i)=>{
+        const si = i === cliActiva;
+        el.classList.toggle('activa', si);
+        el.setAttribute('aria-selected', si ? 'true' : 'false');
+        if(si) el.scrollIntoView({ block:'nearest' });
+      });
+      if(cliActiva >= 0) cliBuscar.setAttribute('aria-activedescendant', 'cliOp' + cliActiva);
+      else cliBuscar.removeAttribute('aria-activedescendant');
+    }
+
+    function cerrarListaClientes(){
+      cliLista.classList.remove('abierta');
+      cliBuscar.setAttribute('aria-expanded', 'false');
+    }
+
+    // Pone en el cuadro el cliente elegido, salvo que en ese momento estén buscando
+    function mostrarClienteElegido(){
+      if(document.activeElement === cliBuscar) return;
+      cliBuscar.value = (getClientName(cliSelect.value) || '').trim();
+    }
+
+    function elegirCliente(c){
+      if(!c) return;
+      cliSelect.value = c.id;
+      cerrarListaClientes();
+      cliBuscar.blur(); // deja el nombre completo y permite pasar el cursor a Producto
+      cliSelect.dispatchEvent(new Event('change', { bubbles:true }));
+    }
+
+    cliBuscar.addEventListener('focus', ()=>{ cliBuscar.select(); pintarListaClientes(''); });
+    cliBuscar.addEventListener('click', ()=>{
+      if(!cliLista.classList.contains('abierta')){ cliBuscar.select(); pintarListaClientes(''); }
+    });
+    cliBuscar.addEventListener('input', ()=> pintarListaClientes(cliBuscar.value));
+    // Si salen sin elegir, se queda el cliente que ya estaba
+    cliBuscar.addEventListener('blur', ()=>{ cerrarListaClientes(); setTimeout(mostrarClienteElegido, 0); });
+    cliBuscar.addEventListener('keydown', (e)=>{
+      const abierta = cliLista.classList.contains('abierta');
+      if(e.key === 'ArrowDown' || e.key === 'ArrowUp'){
+        e.preventDefault();
+        if(!abierta) return pintarListaClientes('');
+        const n = cliOpciones.length;
+        if(n){ cliActiva = (cliActiva + (e.key === 'ArrowDown' ? 1 : -1) + n) % n; marcarOpcionCliente(); }
+      }else if(e.key === 'Enter'){
+        e.preventDefault();
+        e.stopPropagation();
+        if(abierta) elegirCliente(cliOpciones[cliActiva]);
+      }else if(e.key === 'Escape'){
+        e.preventDefault();
+        cliBuscar.blur();
+      }
+    });
+    cliLista.addEventListener('mousedown', e => e.preventDefault()); // que el clic no cierre la lista antes de elegir
+    cliLista.addEventListener('click', (e)=>{
+      const op = e.target.closest('.cliOp');
+      if(op) elegirCliente(cliOpciones[Number(op.dataset.i)]);
+    });
 
     async function loadProductos(){
       let { data, error } = await sb
